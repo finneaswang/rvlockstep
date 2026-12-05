@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68", "pybind11>=2.12"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rvlockstep"
+version = "0.0.1"
+description = "Retirement-level lockstep co-simulation of RISC-V cores against Spike, for cocotb"
+requires-python = ">=3.9"
+dependencies = ["cocotb>=1.8"]
+
+[tool.setuptools.packages.find]
+where = ["src"]

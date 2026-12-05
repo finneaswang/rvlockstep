@@ -1,0 +1,124 @@
+"""Simulator-free tests: Spike reference, comparator, RVFI channel unpacking."""
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from rvlockstep import Comparator, LockstepMismatch, RVFIMonitor, Retirement, SpikeRef
+
+ROOT = Path(__file__).resolve().parents[1]
+PROGS = ROOT / "examples" / "picorv32" / "programs"
+RAM = (0x8000_0000, 0x1_0000)
+GCC = shutil.which("riscv64-unknown-elf-gcc")
+
+
+@pytest.fixture(scope="module")
+def basic_elf(tmp_path_factory):
+    if not GCC:
+        pytest.skip("riscv64-unknown-elf-gcc not found")
+    out = tmp_path_factory.mktemp("prog") / "basic.elf"
+    subprocess.run([GCC, "-march=rv32i", "-mabi=ilp32", "-nostdlib", "-Wl,-z,max-page-size=16",
+                    "-Wl,--no-warn-rwx-segments", "-T", str(PROGS / "link.ld"),
+                    str(PROGS / "basic.S"), "-o", str(out)], check=True)
+    return out
+
+
+def run_to_ebreak(ref, limit=10_000):
+    steps = []
+    for _ in range(limit):
+        s = ref.step()
+        steps.append(s)
+        if s.trapped:
+            return steps
+    raise AssertionError("no ebreak")
+
+
+def test_spike_runs_basic_program(basic_elf):
+    ref = SpikeRef.from_elf(basic_elf, isa="rv32i", mem=[RAM])
+    steps = run_to_ebreak(ref)
+    assert steps[-1].mcause == 3            # breakpoint
+    assert steps[-1].disasm.startswith("ebreak")
+    assert ref.xreg(13) == 2                # func called twice (a3)
+    assert ref.xreg(6) == 30                # 10 loop iterations * 3, no branch fell through
+    assert ref.xlen == 32
+    sw = next(s for s in steps if s.disasm.startswith("sw"))
+    assert list(sw.mem_write_bytes.values()) == [0x78, 0x56, 0x34, 0x12]
+
+
+def _ret_from(step, **override):
+    rd = next(iter(step.xreg_writes.items()), (0, 0))
+    wb = step.mem_write_bytes
+    addr = min(wb) & ~3 if wb else 0
+    mask = sum(1 << (a - addr) for a in wb)
+    wdata = sum(v << (8 * (a - addr)) for a, v in wb.items())
+    kw = dict(order=0, insn=step.insn, pc_rdata=step.pc, pc_wdata=step.next_pc, rd_addr=rd[0],
+              rd_wdata=rd[1], mem_addr=addr, mem_wmask=mask, mem_wdata=wdata)
+    if step.mem_read_bytes:
+        kw.update(mem_addr=min(step.mem_read_bytes) & ~3, mem_rmask=0xF)
+    kw.update(override)
+    return Retirement(**kw)
+
+
+def test_comparator_accepts_faithful_dut(basic_elf):
+    ref = SpikeRef.from_elf(basic_elf, isa="rv32i", mem=[RAM])
+    cmp = Comparator(xlen=32, disasm=ref.disasm)
+    for i, s in enumerate(run_to_ebreak(ref)[:-1]):
+        cmp.check(_ret_from(s, order=i), s)
+    assert cmp.count > 70
+
+
+def test_comparator_flags_wrong_rd_and_store(basic_elf):
+    ref = SpikeRef.from_elf(basic_elf, isa="rv32i", mem=[RAM])
+    steps = run_to_ebreak(ref)
+    cmp = Comparator(xlen=32, disasm=ref.disasm)
+    alu = next(s for s in steps if s.xreg_writes)
+    bad = _ret_from(alu, rd_wdata=next(iter(alu.xreg_writes.values())) ^ 1)
+    with pytest.raises(LockstepMismatch) as e:
+        cmp.check(bad, alu)
+    assert "rd_wdata" in e.value.report and "DUT=" in e.value.report
+    st = next(s for s in steps if s.mem_write_bytes)
+    assert [d.field for d in cmp.compare(_ret_from(st, mem_wmask=0), st)] == ["mem_write"]
+    assert [d.field for d in cmp.compare(_ret_from(st, pc_wdata=st.pc), st)] == ["pc_wdata"]
+
+
+def test_comparator_csr_check():
+    from rvlockstep.reference import RefStep
+    ref = RefStep(pc=0, insn=0x30529073, next_pc=4, trapped=False, mcause=0, xreg_writes={},
+                  csr_writes={0x305: 0x100}, mem_read_bytes=set(), mem_write_bytes={})
+    cmp = Comparator(xlen=32, csrs=["mtvec"])
+    ok = Retirement(order=0, insn=ref.insn, pc_rdata=0, pc_wdata=4, csrs={"mtvec": (0xFFFFFFFF, 0x100)})
+    bad = Retirement(order=0, insn=ref.insn, pc_rdata=0, pc_wdata=4, csrs={"mtvec": (0xFFFFFFFF, 0x104)})
+    assert cmp.compare(ok, ref) == []
+    assert [d.field for d in cmp.compare(bad, ref)] == ["csr mtvec"]
+
+
+class _Sig:
+    def __init__(self, v):
+        self.value = v
+
+
+class _FakeDut:
+    _name = "fake"
+
+    def __init__(self, **sigs):
+        for k, v in sigs.items():
+            setattr(self, k, _Sig(v))
+
+
+def test_rvfi_monitor_unpacks_two_channels_in_order():
+    # channel 0 retires order 8, channel 1 retires order 7 (out of slot order on purpose)
+    dut = _FakeDut(
+        rvfi_valid=0b11,
+        rvfi_order=(7 << 64) | 8,
+        rvfi_insn=(0x00000013 << 32) | 0x00100093,
+        rvfi_pc_rdata=(0x80000000 << 32) | 0x80000004,
+        rvfi_pc_wdata=(0x80000004 << 32) | 0x80000008,
+        rvfi_rd_addr=(0 << 5) | 1,
+        rvfi_rd_wdata=(0 << 32) | 1,
+    )
+    mon = RVFIMonitor(dut, clk=None, nret=2, xlen=32)
+    rets = mon.sample()
+    assert [r.order for r in rets] == [7, 8]
+    assert rets[1].rd_addr == 1 and rets[1].rd_wdata == 1 and rets[1].pc_rdata == 0x80000004
+    assert rets[0].channel == 1
