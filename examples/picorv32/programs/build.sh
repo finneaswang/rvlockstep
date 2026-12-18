@@ -2,7 +2,7 @@
 # Build test programs into build/*.elf and build/*.hex.  Needs riscv64-unknown-elf-gcc.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
-out=${1:-$here/build}
+out=${1:-$here/../build}
 mkdir -p "$out"
 CC="riscv64-unknown-elf-gcc -march=rv32i -mabi=ilp32 -nostdlib -nostartfiles -ffreestanding -O2 -Wl,-z,max-page-size=16 -Wl,--no-warn-rwx-segments -T $here/link.ld"
 $CC "$here/basic.S" -o "$out/basic.elf"

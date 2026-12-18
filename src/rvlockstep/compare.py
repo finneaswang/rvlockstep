@@ -110,14 +110,16 @@ class Comparator:
         self.history.append((ret, ref))
         self.count += 1
 
-    def _effect(self, ret: Retirement) -> str:
+    def _effect(self, ret: Retirement, ref=None) -> str:
         parts = []
         if ret.rd_addr:
             parts.append(f"x{ret.rd_addr}={_h(ret.rd_wdata, self.xlen)}")
         wb = ret.mem_write_bytes()
         if wb:
             parts.append("st " + _bytes_str(wb))
-        if ret.mem_rmask:
+        # Some cores (Ibex) set rvfi_mem_rmask on every non-store; only show a load when
+        # the reference also read memory.
+        if ret.mem_rmask and (ref is None or ref.mem_read_bytes):
             parts.append(f"ld @0x{ret.mem_addr:x}")
         if ret.trap:
             parts.append("TRAP")
@@ -143,7 +145,7 @@ class Comparator:
         if self.history:
             lines.append(f"  last {len(self.history)} retirements before it (all matched Spike):")
             for r, s in self.history:
-                lines.append(f"    #{r.order:<6} {_h(r.pc_rdata, x)}  {s.disasm:<28} {self._effect(r)}")
+                lines.append(f"    #{r.order:<6} {_h(r.pc_rdata, x)}  {s.disasm:<28} {self._effect(r, s)}")
         if ref_xregs:
             regs = [f"{ABI[i]}={_h(v, x)}" for i, v in enumerate(ref_xregs) if v and i]
             lines.append("  Spike non-zero GPRs now: " + " ".join(regs))

@@ -29,38 +29,65 @@ result = await Lockstep(dut, dut.clk, ref).run()   # raises LockstepMismatch on 
 
 Options: `prefix="rvfi_"`, `nret=2` (multi-issue cores, riscv-formal packing), `csrs=["mstatus", "mepc"]`
 (reads `rvfi_csr_<name>_wmask/_wdata`), `signal_map={"rd_wdata": "u_core.wb_data"}` for cores whose RVFI
-signals are named differently or live deeper in the hierarchy, `history=16`, `stop_on_ebreak=True`.
+signals are named differently or live deeper in the hierarchy, `history=16`, `stop_on_ebreak=True` (stops on `ebreak` and `c.ebreak`).
 
 The DUT and Spike must start from the same memory image and PC. `rvlockstep.tools.hexfile` turns an ELF
 into a `$readmemh` file for the RTL memory.
 
-## Build (prototype state)
+## Install
 
-Needs an installed upstream Spike (headers + `libriscv.so`):
+Linux x86_64, Python 3.9+. The package vendors upstream Spike (`third_party/riscv-isa-sim`) and links it
+statically into the extension, so there is no separate Spike install and no `dtc` needed at run time.
+
+From a built wheel (0.2 s, the wheel is 3.4 MB):
 
 ```sh
-git clone https://github.com/riscv-software-src/riscv-isa-sim && cd riscv-isa-sim
-git submodule update --init
-mkdir build && cd build && ../configure --prefix=/opt/spike && make -j && make install
-SPIKE_PREFIX=/opt/spike pip install -e .
+pip install rvlockstep-0.0.1-cp313-cp313-linux_x86_64.whl
 ```
 
-## Example: PicoRV32 + Verilator
+From the source tree or the sdist, which compiles Spike first (about 4.5 min on 4 cores; needs a C++20
+compiler and `make`; no Boost or dtc):
+
+```sh
+pip install .                      # or: pip install rvlockstep-0.0.1.tar.gz
+python -m build                    # makes dist/*.tar.gz and dist/*.whl
+```
+
+`RVLOCKSTEP_JOBS=8` sets the Spike build parallelism. `SPIKE_PREFIX=/opt/spike pip install -e .` links an
+already-installed Spike instead (developer mode).
+
+cocotb is pinned to `>=1.8,<2` because the examples were run on cocotb 1.9.2 with Verilator 5.020
+(cocotb 2.x needs Verilator 5.036+ and is untested).
+
+## Quickstart: run the examples
+
+Needs `verilator` (5.020 tested) and `riscv64-unknown-elf-gcc` on PATH, plus rvlockstep installed as above.
 
 ```sh
 cd examples/picorv32
-programs/build.sh build                  # needs riscv64-unknown-elf-gcc
-make PROGRAM=build/sort.elf              # lockstep run
-make PROGRAM=build/sort.elf BUG=RVLS_BUG_SLTU   # with an injected RTL bug
+programs/build.sh                         # builds build/*.elf + build/*.hex
+make PROGRAM=build/sort.elf               # lockstep run, ends with "TESTS=2 PASS=1 FAIL=0 SKIP=1"
+make PROGRAM=build/rand1.elf BUG=RVLS_BUG_SLTU   # injected bug: fails with a DIVERGENCE report
+
+cd ../ibex                                # lowRISC Ibex, RV32IMC, RTL vendored in vendor/
+programs/build.sh
+make PROGRAM=build/sort_imc.elf           # first build of Ibex takes ~25 s
+make PROGRAM=build/randc1.elf BUG=RVLS_BUG_IBEX_CLWSP
 ```
 
-`BUG` also accepts PicoRV32's own riscv-formal bug set, `PICORV32_TESTBUG_001` … `005`.
+`BUG` on PicoRV32 also accepts PicoRV32's own riscv-formal bug set, `PICORV32_TESTBUG_001` … `005`.
+Ibex bugs: `RVLS_BUG_IBEX_SRA`, `RVLS_BUG_IBEX_CLWSP`, `RVLS_BUG_IBEX_DIVZERO` (see
+`examples/ibex/vendor/PATCHES.md`). Set `RESULT_JSON=out.json` to get a one-line JSON result per run.
 
 See `docs/NOTES.md` for measured results, limitations and packaging notes.
 
 ## Status
 
-Prototype. Tested only on RV32I, machine mode, PicoRV32 (NRET=1), Verilator 5.020, cocotb 1.9.2,
-upstream Spike `1d1fdefd` (2026-12-04), Python 3.13, x86_64 Linux. License not chosen yet.
+Prototype. Tested on two cores, both NRET=1, machine mode, no interrupts: PicoRV32 (RV32I) and lowRISC Ibex
+(RV32IMC). Verilator 5.020, cocotb 1.9.2, upstream Spike `1d1fdefd` (2026-12-04), Python 3.13,
+x86_64 Linux. macOS and aarch64 builds are untested. License not chosen yet.
 
-`examples/picorv32/rtl/picorv32.v` is PicoRV32 (ISC license, commit in `rtl/PICORV32_COMMIT`) with one added `RVLS_BUG_SLTU` ifdef for the bug-injection demo.
+Third-party code: `third_party/riscv-isa-sim` is Spike (BSD-3-Clause, see `third_party/VENDORED.md`);
+`examples/picorv32/rtl/picorv32.v` is PicoRV32 (ISC, commit in `rtl/PICORV32_COMMIT`) with one added
+`RVLS_BUG_SLTU` ifdef; `examples/ibex/vendor/` is lowRISC Ibex (Apache-2.0, commit in `IBEX_COMMIT`) with
+three added `RVLS_BUG_*` ifdefs.

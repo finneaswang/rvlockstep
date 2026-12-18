@@ -52,7 +52,7 @@ class Spike {
                                    std::vector<device_factory_sargs_t>{},
                                    /*dtb_discovery=*/false, args,
                                    std::optional<debug_module_config_t>{}, "/dev/null",
-                                   /*dtb_enabled=*/true, /*dtb_file=*/nullptr,
+                                   /*dtb_enabled=*/false, /*dtb_file=*/nullptr,
                                    /*socket_enabled=*/false, /*cmd_file=*/nullptr,
                                    std::optional<unsigned long long>{});
     proc_ = sim_->get_core(0);

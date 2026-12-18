@@ -58,8 +58,10 @@ class SpikeRef:
             for k in range(size):
                 wbytes[addr + k] = (val >> (8 * k)) & 0xFF
         rbytes = {addr + k for addr, _v, size in r.mem_reads for k in range(size)}
-        return RefStep(r.pc, r.insn, r.next_pc, r.trapped, r.mcause, dict(r.xreg_writes),
-                       dict(r.csr_writes), rbytes, wbytes, self._s.disasm(r.insn))
+        # Spike fetches 32 bits; a compressed instruction is only the low half (RVFI convention).
+        insn = r.insn if (r.insn & 3) == 3 else r.insn & 0xFFFF
+        return RefStep(r.pc, insn, r.next_pc, r.trapped, r.mcause, dict(r.xreg_writes),
+                       dict(r.csr_writes), rbytes, wbytes, self._s.disasm(insn))
 
     @property
     def pc(self) -> int:

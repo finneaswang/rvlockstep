@@ -2,11 +2,15 @@
 
 x1..x9 and x11..x31 are random-data registers; x10 (a0) is reserved as the base of a
 256-byte data window so loads and stores always land in RAM.
+
+With --imc the window base is x2 (sp) instead, so that loads/stores can be compressed to
+c.lwsp/c.swsp, and the M-extension ops are mixed in. Assemble that output with -march=rv32imc
+and the assembler picks compressed encodings wherever they fit.
 """
 import random
 import sys
 
-REGS = [r for r in range(1, 32) if r != 10]
+M = ["mul", "mulh", "mulhsu", "mulhu", "div", "divu", "rem", "remu"]
 R = ["add", "sub", "xor", "or", "and", "sll", "srl", "sra", "slt", "sltu"]
 I = ["addi", "xori", "ori", "andi", "slti", "sltiu"]
 SH = ["slli", "srli", "srai"]
@@ -15,13 +19,16 @@ LD = [("lw", 4), ("lh", 2), ("lhu", 2), ("lb", 1), ("lbu", 1)]
 ST = [("sw", 4), ("sh", 2), ("sb", 1)]
 
 
-def reg(rng):
-    return f"x{rng.choice(REGS)}"
+def main(seed: int, n: int, out: str, imc: bool = False):
+    base = 2 if imc else 10
+    REGS = [r for r in range(1, 32) if r != base]
+    rops = R + M if imc else R
 
+    def reg(rng):
+        return f"x{rng.choice(REGS)}"
 
-def main(seed: int, n: int, out: str):
     rng = random.Random(seed)
-    lines = ["  .section .text.start", "  .globl _start", "_start:", "  la x10, window"]
+    lines = ["  .section .text.start", "  .globl _start", "_start:", f"  la x{base}, window"]
     for r in REGS:  # seed registers with interesting values (incl. MSB set)
         v = rng.choice([0, 1, -1, 0x7FFFFFFF, -0x80000000, rng.getrandbits(32)])
         lines.append(f"  li x{r}, {v & 0xFFFFFFFF:#x}")
@@ -29,7 +36,7 @@ def main(seed: int, n: int, out: str):
     for _ in range(n):
         k = rng.random()
         if k < 0.35:
-            lines.append(f"  {rng.choice(R)} {reg(rng)}, {reg(rng)}, {reg(rng)}")
+            lines.append(f"  {rng.choice(rops)} {reg(rng)}, {reg(rng)}, {reg(rng)}")
         elif k < 0.55:
             lines.append(f"  {rng.choice(I)} {reg(rng)}, {reg(rng)}, {rng.randint(-2048, 2047)}")
         elif k < 0.62:
@@ -40,10 +47,10 @@ def main(seed: int, n: int, out: str):
             lines.append(f"  auipc {reg(rng)}, {rng.getrandbits(20):#x}")
         elif k < 0.80:
             op, sz = rng.choice(LD)
-            lines.append(f"  {op} {reg(rng)}, {rng.randrange(0, 256, sz)}(x10)")
+            lines.append(f"  {op} {reg(rng)}, {rng.randrange(0, 256, sz)}(x{base})")
         elif k < 0.90:
             op, sz = rng.choice(ST)
-            lines.append(f"  {op} {reg(rng)}, {rng.randrange(0, 256, sz)}(x10)")
+            lines.append(f"  {op} {reg(rng)}, {rng.randrange(0, 256, sz)}(x{base})")
         else:  # short forward branch over 1-3 instructions
             label += 1
             lines.append(f"  {rng.choice(BR)} {reg(rng)}, {reg(rng)}, L{label}")
@@ -55,4 +62,4 @@ def main(seed: int, n: int, out: str):
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3])
+    main(int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], imc="--imc" in sys.argv[4:])

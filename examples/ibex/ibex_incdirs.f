@@ -1,0 +1,7 @@
+src/lowrisc_dv_dv_fcov_macros_0
+src/lowrisc_dv_secded_enc_0
+src/lowrisc_prim_util_get_scramble_params_0/rtl
+src/lowrisc_prim_util_memload_0/rtl
+src/lowrisc_prim_assert_0.1/rtl
+src/lowrisc_prim_secded_0.1/rtl
+src/lowrisc_prim_fifo_0/rtl

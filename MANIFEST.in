@@ -1,0 +1,3 @@
+graft third_party
+include src/rvlockstep/_spike.cpp
+global-exclude *.o *.a *.so __pycache__

@@ -1,9 +1,9 @@
 __pycache__/
 *.so
 *.egg-info/
-build/
-dist/
-examples/picorv32/sim_build*/
-examples/picorv32/build/
-examples/picorv32/results.xml
-examples/picorv32/results/
+/build/
+/dist/
+examples/*/sim_build*/
+examples/*/build/
+examples/*/results/
+results.xml

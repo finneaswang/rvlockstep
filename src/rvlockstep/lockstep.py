@@ -12,6 +12,7 @@ from .reference import SpikeRef
 from .rvfi import RVFIMonitor
 
 EBREAK = 0x00100073
+C_EBREAK = 0x9002  # compressed form, emitted by gcc for rv32*c
 
 
 @dataclass
@@ -64,7 +65,7 @@ class Lockstep:
                     self._fail("RETIREMENT ORDER GAP", ret, None,
                                [FieldDiff("rvfi_order", str(ret.order), str(expected_order))])
                 expected_order = ret.order + 1
-                if self.stop_on_ebreak and ret.insn == EBREAK:
+                if self.stop_on_ebreak and ret.insn in (EBREAK, C_EBREAK):
                     if self.ref.pc != ret.pc_rdata:
                         self._fail("DIVERGENCE", ret, None,
                                    [FieldDiff("pc_rdata", hex(ret.pc_rdata), hex(self.ref.pc))])
