@@ -95,7 +95,7 @@ Library bugs found by the second core (fixed):
   read bytes must be a subset), but the report printed "ld @…" for ALU ops; it now prints a load only when
   Spike also read memory.
 
-## Hooking a new core (e.g. the rv32i-cpu repo, not attached to this workspace)
+## Hooking a new core
 1. Make the core's RVFI ports reachable from the cocotb toplevel (top ports, or `signal_map` with dotted paths).
 2. Dual issue: pass `nret=2`; signals must be packed per riscv-formal (channel i in bits [i*w +: w]) and
    `rvfi_order` must be unique and contiguous across channels.

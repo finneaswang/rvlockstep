@@ -17,6 +17,16 @@ rvlockstep: DIVERGENCE at retirement #238 (rvfi_order=238), sim time 11920 ns
   Spike non-zero GPRs now: ra=0xdc7a4350 sp=0x5c7a43c7 ...
 ```
 
+## Current limits
+
+Early prototype, not on PyPI. Read these before relying on it:
+
+- Linux x86_64 only so far (built and tested with Python 3.13). macOS and aarch64 are untested.
+- cocotb `>=1.8,<2` with Verilator 5.020; cocotb 2.x is untested.
+- Machine mode, RV32 only (RV32I on PicoRV32, RV32IMC on Ibex). No traps beyond "both trapped",
+  no interrupts, debug mode, MMIO devices or counter CSRs (`mcycle`, `minstret`, `time`).
+- CSR compare and NRET>1 are unit-tested only, not on real RTL.
+
 ## Use it in a cocotb test
 
 ```python
