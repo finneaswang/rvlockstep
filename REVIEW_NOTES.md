@@ -58,3 +58,72 @@ own summary as verification. Everything under "Measured" was run on one Linux x8
   retiring an instruction, and on our `trapped` flag (minstret unchanged).
 - `ReplayDevice::load` byte alignment when RVFI reports word-aligned vs byte addresses.
 - Volatile CSR copy: only applied when Spike also wrote that rd.
+
+---
+
+# Round 4: fixes after the independent review (2026-12-19)
+
+An independent review of `round3` (by a different model, read-only) found two high-severity
+problems and several medium ones. This section says what was changed for each, what was re-run,
+and what was left as a known limit.
+
+## Fixed
+
+| Finding | Change |
+|---|---|
+| H1: a crash in the example test body was recorded as a pass | `examples/common/rvls_example.py` starts every run as `error` and sets `pass` only when `Lockstep.run()` returns with at least one retirement; setup errors (bad ELF, unknown stop symbol) are inside the same `try`. `mutation_suite.py` also requires make exit code 0 and cocotb's own `FAIL=0` (cocotb 1.x makefiles exit 0 on a failing test). Checked by hand: `RVLS_STOP=no_such_symbol` now records `error: KeyError`. |
+| H2: CI paired cocotb 2 with apt Verilator 5.020 | CI pins `cocotb<2` and installs Verilator and the RISC-V gcc before the unit tests. |
+| `stop_on_ebreak` trusted the DUT's instruction word | The stop needs Spike's instruction at its PC to be `ebreak`/`c.ebreak` too. |
+| CSR compare was one-directional | A Spike CSR write the DUT doesn't report is now a mismatch, as is a DUT write Spike didn't make; unknown CSR names raise. |
+| Interrupts were trusted from the DUT | New `irq_lines`: an `rvfi_intr` with no interrupt line up is `SPURIOUS INTERRUPT`; a line pending and enabled (`mie` and `mstatus.MIE`) for more than `irq_latency` retirements is `INTERRUPT NOT TAKEN`; a handler Spike would not enter is `INTERRUPT ENTRY DIVERGES`. Wired into the Ibex (`irq_timer` input) and rv32i-cpu (`mtip`) examples. |
+| MMIO replay queue could desync | Values are pushed only for loads; a DUT value Spike never loads, or a Spike load from a device region with no DUT value, is a mismatch. Overlapping MMIO/RAM regions raise. |
+| `mret`/`sret` exempt from the pc_wdata check for every core | Now opt-in (`xret_pc_wdata=False`), used only by the Ibex example. |
+| No tests for `Lockstep.run` | `tests/test_lockstep_run.py`: 13 tests drive `run()` with a scripted RVFI monitor built from a golden Spike run (stop, wrong rd, order gap, wrong pc_wdata, stall, interrupt followed / spurious / lost / no line info, MMIO replayed / missing / overlapping). |
+| Mutation suite counted stalls as kills; clean control used a different build config | A kill is a reported divergence only; clean controls run in each mutant's build configuration, and mutants whose control fails are `NOT RUN`. |
+| Also | x0 written with a non-zero value; `rd` or a store on a trapping retirement (both trapped); compressed-insn compare masks only when Spike's insn is compressed. |
+| README overclaims | Removed "CI on every push", "every claim is reproducible" and "Python 3.9+"; says what was tested. Notes that `examples/rv32i-cpu` needs access to a private repository. |
+| NOTICE | libfdt (GPL-2.0-or-later OR BSD-2-Clause, used under BSD-2-Clause) and pybind11 (BSD-3-Clause, license text added) listed; "Three" Ibex bugs corrected to five; `pyproject.toml` license expression lists the bundled licenses. |
+
+## Re-measured after the fixes
+
+Same machine as above (Ubuntu 24.04, 4 vCPU), 2026-12-19, cocotb 1.9.2, after all the changes
+in this section:
+
+- Unit tests: 26 pass (13 new `Lockstep.run` tests, 3 new comparator tests).
+- PicoRV32 + Ibex mutation suite (Verilator 5.020): clean controls 17/17, mutants 11/11 killed,
+  every kill a real divergence (e.g. Ibex `ECALL` now caught by `traps` at #24 on the `mcause`
+  read; `IRQCAUSE` at #147 as `INTERRUPT ENTRY DIVERGES`). Ibex `irq_timer` passes with the new
+  `irq_lines` check on (4 interrupts).
+- rv32i-cpu (`dd512be`, Verilator 5.054), its own 16-bug set: clean controls 33/33 in the mutants'
+  build configurations; 15/16 killed, bug 9 survives (timing-only, as before). Bugs 13 and 14 are
+  now caught by `traps` (#8, #128).
+- rv32i-cpu clean matrix, width 1/2 × with/without C, 94 runs (basic, sort, muldiv, randm1–2,
+  memstress, rand1–10, and with C sort_imc and randc1–10, plus traps and irq_clint): 94/94 pass,
+  399,956 retirements compared; irq_clint takes 4 interrupts under the `irq_lines` check.
+- The H1 fix by hand: a run with an unknown stop symbol records `error`, not `pass`.
+- sdist builds with the new license metadata (`License-Expression: Apache-2.0 AND BSD-3-Clause AND
+  BSD-2-Clause`, pybind11 license file included). The wheel was not rebuilt in this round.
+
+One false start, recorded so nobody repeats it: running two suites at once in the same example
+directory made them overwrite each other's `results.xml`, which showed up as "no result" errors
+(and, before the H1 fix, could have shown up as passes). The numbers above are from runs one at a
+time.
+
+## Known limits, not fixed
+
+- **CSR compare on trapping retirements** is skipped: RVFI's CSR fields at a trap differ between
+  cores and Spike's trap-entry writes would need a per-core model.
+- **The deferred pc_wdata rule** stays (needed for rv32i-cpu, which reports the handler address as
+  `pc_wdata` of the instruction before an interrupt). A wrong next-PC that happens to equal the
+  handler address on the instruction right before an interrupt would still be hidden.
+- **Interrupt latency** (on which instruction boundary the interrupt is taken) is taken from the
+  DUT; only spurious entries and interrupts held off past `irq_latency` are caught. The
+  lost-interrupt check reads `mstatus.MIE` only, so it assumes M-mode.
+- **Volatile CSRs and MMIO values are trusted** from the DUT: a wrong `cycle`, `time` or device
+  value is outside the check.
+- **macOS and CI**: still never built or run. The Actions run is blocked by the repository's
+  billing state, not by the workflow.
+- cocotb 2 was not run over the full mutation suite (only the round 3 spot checks), and not
+  re-run after the round 4 changes.
+- Running two example runs in parallel in the same example directory is not supported (shared
+  `results.xml`).

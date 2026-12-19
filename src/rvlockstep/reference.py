@@ -33,8 +33,12 @@ class SpikeRef:
         """``mmio``: (base, size) device regions. Loads there return what the DUT read (see
         :meth:`push_mmio_load`); stores are accepted. Use it for timers, UARTs, tohost."""
         self.isa = isa
-        self.mem = mem
+        self.mem = list(mem)
         self.mmio = list(mmio or [])
+        regions = sorted(self.mem + self.mmio)
+        for (b0, s0), (b1, _s1) in zip(regions, regions[1:]):
+            if b0 + s0 > b1:  # Spike would abort() the whole process on an overlap
+                raise ValueError(f"memory/MMIO regions overlap: {b0:#x}+{s0:#x} and {b1:#x}")
         self.symbols: dict[str, int] = {}
         self._s = Spike(isa, priv, mem, start_pc, self.mmio)
 
@@ -52,6 +56,30 @@ class SpikeRef:
 
     def push_mmio_load(self, addr: int, value: int) -> None:
         self._s.push_mmio_load(addr, value)
+
+    def mmio_pending(self) -> int:
+        """DUT values pushed with :meth:`push_mmio_load` that no Spike load has used."""
+        return self._s.mmio_pending()
+
+    def mmio_clear(self) -> None:
+        self._s.mmio_clear()
+
+    def mmio_unreplayed(self) -> int:
+        """Device loads Spike has made with no DUT value to return (it returned zeros)."""
+        return self._s.mmio_unreplayed()
+
+    def insn_at(self, pc: int) -> int:
+        """Instruction word at ``pc`` as RVFI reports it (16 bits for a compressed one)."""
+        try:
+            lo = int.from_bytes(self._s.read_mem(pc, 2), "little")
+        except IndexError:
+            return 0
+        if lo & 3 != 3:
+            return lo
+        try:
+            return int.from_bytes(self._s.read_mem(pc, 4), "little")
+        except IndexError:
+            return lo
 
     def set_csr(self, num: int, value: int) -> None:
         """Write a CSR in Spike, e.g. to match a core's implementation-defined reset value."""

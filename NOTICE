@@ -8,11 +8,16 @@ This repository and its built wheels include third-party software under their ow
 - Spike (riscv-isa-sim), third_party/riscv-isa-sim/: BSD-3-Clause,
   Copyright (c) 2010-2017, The Regents of the University of California.
   See third_party/riscv-isa-sim/LICENSE. Compiled into the rvlockstep._spike extension.
+- libfdt, third_party/riscv-isa-sim/fdt/: dual-licensed GPL-2.0-or-later OR BSD-2-Clause
+  (used here under BSD-2-Clause), Copyright (C) 2006 David Gibson, IBM Corporation, and others.
+  License text in the file headers. Compiled into the rvlockstep._spike extension.
+- pybind11 headers (build-time dependency, compiled into the rvlockstep._spike extension):
+  BSD-3-Clause, Copyright (c) 2016 Wenzel Jakob. See third_party/licenses/pybind11-LICENSE.
 - Berkeley SoftFloat 3, third_party/riscv-isa-sim/berkeley-softfloat-3/: BSD-3-Clause,
   see third_party/riscv-isa-sim/berkeley-softfloat-3/COPYING.txt.
 - PicoRV32, examples/picorv32/rtl/picorv32.v: ISC license, Copyright (C) 2015 Claire Xenia Wolf.
   License text is in the file header. One ifdef-guarded test bug added (RVLS_BUG_SLTU).
 - lowRISC Ibex and lowRISC IP, examples/ibex/vendor/: Apache License 2.0, Copyright lowRISC
   contributors and, for some files, ETH Zurich and University of Bologna.
-  See examples/ibex/vendor/LICENSE. Three ifdef-guarded test bugs added, listed in
+  See examples/ibex/vendor/LICENSE. Five ifdef-guarded test bugs added, listed in
   examples/ibex/vendor/PATCHES.md.

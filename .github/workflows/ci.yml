@@ -5,6 +5,7 @@ name: ci
 
 on:
   push:
+    branches: [master, "round*"]
     paths-ignore: ["**.md", "docs/**"]
   pull_request:
   workflow_dispatch:
@@ -31,12 +32,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip build
           RVLOCKSTEP_JOBS=4 python -m pip wheel . -w dist --no-deps
-      - name: Install wheel and run unit tests
-        run: |
-          python -m pip install dist/*.whl pytest
-          python -m pytest -q tests
       - name: Simulator and RISC-V toolchain
         run: sudo apt-get update && sudo apt-get install -y verilator gcc-riscv64-unknown-elf
+      - name: Install wheel and run unit tests
+        # Ubuntu 24.04's Verilator is 5.020; cocotb 2.x needs 5.036+, so pin cocotb 1.x here.
+        run: |
+          python -m pip install dist/*.whl "cocotb<2" pytest
+          verilator --version
+          python -m pytest -q tests
       - name: Mutation suite (PicoRV32 + Ibex; every mutant must be caught)
         run: python examples/mutation_suite.py picorv32 ibex --out mutation-results
       - name: Mutation results

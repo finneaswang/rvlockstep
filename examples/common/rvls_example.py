@@ -11,7 +11,9 @@ Makefile or on the command line:
   RVLS_MMIO       base:size[,base:size] regions replayed from the DUT (e.g. 0x2000000:0x10000)
   RVLS_INIT_CSRS  csr=value[,csr=value] written into Spike before the run, for the core's
                   implementation-defined reset values (e.g. 0x300=0x80 for Ibex's mstatus)
-  RVLS_IRQ_BITS   mip bits Spike raises when the DUT takes an interrupt (e.g. 0x80)
+  RVLS_IRQ_BITS   mip bit of the core's interrupt line (e.g. 0x80, machine timer). The line itself
+                  is read from the DUT (irq_signal / irq_line of the example), so spurious and lost
+                  interrupts are caught
   RVLS_IRQ_AT     cycles at which the test raises the DUT's irq line (comma separated); the line
                   drops when the DUT enters its handler
   BASELINE=1      run the cocotb loop without Spike, to measure overhead
@@ -76,38 +78,61 @@ def _regions(text):
     return out
 
 
+def _signal(dut, path):
+    obj = dut
+    for part in path.split("."):
+        obj = getattr(obj, part)
+    return obj
+
+
 async def run_lockstep(dut, *, ram, isa, reset="reset", reset_active=1, irq_line=None,
-                       init_csrs=None, priv="m", on_trap=None):
+                       irq_signal=None, init_csrs=None, priv="m", on_trap=None, xret_pc_wdata=True):
+    """``irq_line``: top-level input the test drives (RVLS_IRQ_AT); ``irq_signal``: dotted path of
+    the core's internal interrupt-pending line. Either is read as the DUT's interrupt line."""
     elf = os.environ["PROGRAM"]
-    nret = int(os.environ.get("RVLS_NRET", "1"))
-    stop = os.environ.get("RVLS_STOP") or None
-    ref = SpikeRef.from_elf(elf, isa=os.environ.get("RVLS_ISA", isa), mem=[ram],
-                            priv=os.environ.get("RVLS_PRIV", priv),
-                            mmio=_regions(os.environ.get("RVLS_MMIO")))
-    for item in filter(None, os.environ.get("RVLS_INIT_CSRS", init_csrs or "").split(",")):
-        num, val = item.split("=")
-        ref.set_csr(int(num, 0), int(val, 0))
-    irq_bits = int(os.environ.get("RVLS_IRQ_BITS", "0"), 0) or None
-    cocotb.start_soon(_clock(dut).start())
-    if irq_line:
-        at = [int(c) for c in filter(None, os.environ.get("RVLS_IRQ_AT", "").split(","))]
-        if at:
-            cocotb.start_soon(_drive_irq(dut, irq_line, at))
-        else:
-            getattr(dut, irq_line).value = 0
-    await _reset(dut, reset, reset_active)
+    # Anything but a clean return from run() is a failure, setup errors included: "error" unless
+    # it was a divergence.
+    status, detail, retired = "error", "run did not complete", None
     t0 = time.perf_counter()
-    status, detail, retired = "pass", "", None
-    ls = Lockstep(dut, dut.clk, ref, nret=nret, stop_pc=stop, stop_on_ebreak=stop is None,
-                  interrupts=irq_bits, on_trap=on_trap)
     try:
+        nret = int(os.environ.get("RVLS_NRET", "1"))
+        stop = os.environ.get("RVLS_STOP") or None
+        ref = SpikeRef.from_elf(elf, isa=os.environ.get("RVLS_ISA", isa), mem=[ram],
+                                priv=os.environ.get("RVLS_PRIV", priv),
+                                mmio=_regions(os.environ.get("RVLS_MMIO")))
+        for item in filter(None, os.environ.get("RVLS_INIT_CSRS", init_csrs or "").split(",")):
+            num, val = item.split("=")
+            ref.set_csr(int(num, 0), int(val, 0))
+        irq_bits = int(os.environ.get("RVLS_IRQ_BITS", "0"), 0)
+        irq_lines = None
+        if irq_bits and (irq_signal or irq_line):
+            sig = _signal(dut, irq_signal or irq_line)
+            irq_lines = lambda: irq_bits if int(sig.value) else 0  # noqa: E731
+        cocotb.start_soon(_clock(dut).start())
+        if irq_line:
+            at = [int(c) for c in filter(None, os.environ.get("RVLS_IRQ_AT", "").split(","))]
+            if at:
+                cocotb.start_soon(_drive_irq(dut, irq_line, at))
+            else:
+                getattr(dut, irq_line).value = 0
+        await _reset(dut, reset, reset_active)
+        t0 = time.perf_counter()
+        ls = Lockstep(dut, dut.clk, ref, nret=nret, stop_pc=stop, stop_on_ebreak=stop is None,
+                      interrupts=None if irq_lines else (irq_bits or None), irq_lines=irq_lines,
+                      on_trap=on_trap, xret_pc_wdata=xret_pc_wdata)
         res = await ls.run()
         retired = res.retired
         detail = f"{res.retired} instructions matched, {res.cycles} cycles, stop={res.reason}"
         if ls.interrupts_taken:
             detail += f", interrupts={ls.interrupts_taken}"
+        if not retired:
+            raise AssertionError("lockstep returned after 0 retirements")
+        status = "pass"
     except LockstepMismatch as e:
         status, detail = "mismatch", str(e)
+        raise
+    except BaseException as e:
+        status, detail = "error", f"{type(e).__name__}: {e}"
         raise
     finally:
         wall = time.perf_counter() - t0

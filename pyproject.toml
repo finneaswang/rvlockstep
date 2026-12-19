@@ -7,9 +7,10 @@ name = "rvlockstep"
 version = "0.0.1"
 description = "Retirement-level lockstep co-simulation of RISC-V cores against Spike, for cocotb"
 requires-python = ">=3.9"
-license = "Apache-2.0"
+license = "Apache-2.0 AND BSD-3-Clause AND BSD-2-Clause"
 license-files = ["LICENSE", "NOTICE", "third_party/riscv-isa-sim/LICENSE",
-                 "third_party/riscv-isa-sim/berkeley-softfloat-3/COPYING.txt"]
+                 "third_party/riscv-isa-sim/berkeley-softfloat-3/COPYING.txt",
+                 "third_party/licenses/pybind11-LICENSE"]
 dependencies = ["cocotb>=1.8,<3"]
 
 [tool.setuptools.packages.find]

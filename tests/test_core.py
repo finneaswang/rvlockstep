@@ -176,3 +176,27 @@ def test_csr_read_number():
     assert csr_read_number(0xC0002573) == 0xC00     # csrr a0, cycle
     assert csr_read_number(0x30529073) is None      # csrw mtvec, t0 (rd = x0)
     assert csr_read_number(0x00000073) is None      # ecall
+
+
+def test_csr_compare_catches_a_dropped_write():
+    from rvlockstep.reference import RefStep
+    cmp = Comparator(csrs=["mscratch"])
+    ret = Retirement(order=0, insn=0x34029073, pc_rdata=0x8000_0000, pc_wdata=0x8000_0004)  # csrw mscratch
+    ref = RefStep(0x8000_0000, 0x34029073, 0x8000_0004, False, 0, {}, {0x340: 5}, set(), {})
+    assert any("mscratch" in d.field for d in cmp.compare(ret, ref))
+
+
+def test_unknown_csr_name_rejected():
+    with pytest.raises(ValueError):
+        Comparator(csrs=["mcycle_typo"])
+
+
+def test_x0_write_flagged_and_trap_side_effects():
+    from rvlockstep.reference import RefStep
+    cmp = Comparator()
+    ref = RefStep(0x8000_0000, 0x00000013, 0x8000_0004, False, 0, {}, {}, set(), {})
+    ret = Retirement(order=0, insn=0x00000013, pc_rdata=0x8000_0000, pc_wdata=0x8000_0004, rd_wdata=7)
+    assert any("x0" in d.field for d in cmp.compare(ret, ref))
+    tref = RefStep(0x8000_0000, 0x00000000, 0x8000_0000, True, 2, {}, {}, set(), {})
+    tret = Retirement(order=0, insn=0, pc_rdata=0x8000_0000, pc_wdata=0, trap=True, rd_addr=3, rd_wdata=1)
+    assert any("rd on trap" in d.field for d in cmp.compare(tret, tref))

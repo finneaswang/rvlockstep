@@ -39,8 +39,10 @@ NRET=2 unpacking with fake signals. CSR compare and NRET>1 are only unit-tested,
 ## Limitations of the prototype (updated 2026-12-19)
 - Traps: Spike and the DUT must agree on the trap vector; mcause/mepc/mtval are checked only when
   the program reads them (the shared `traps.S` does). RVFI carries no trap cause.
-- Interrupts: followed only when the caller says which mip bits to raise; the DUT's interrupt
-  entry point (which instruction boundary) is taken as given, not checked.
+- Interrupts: followed only when the caller says which mip bits to raise. With `irq_lines` (round 4)
+  an interrupt entry with no line up, or a line left pending while enabled for more than
+  `irq_latency` retirements, is a mismatch; the exact entry boundary (latency) is still taken from
+  the DUT. Without `irq_lines`, the DUT's claim that an interrupt happened is trusted.
 - Device reads are replayed from the DUT, so a wrong value from a device itself isn't caught.
 - Debug mode, WFI timing, S-mode/virtual memory, RV64, F/D, V: not handled or untested.
 - Loads: data checked through rd only; the read-address check is a subset check because some cores
@@ -61,7 +63,8 @@ NRET=2 unpacking with fake signals. CSR compare and NRET>1 are only unit-tested,
     libstdc++/libgcc/libc/libm (no libriscv.so). Unstripped it was 311 MB.
   - in that venv: 5/5 unit tests pass; Spike steps `sort.elf` at 2.7–2.8 µs/step through the binding loop.
 - cocotb: an unpinned `cocotb>=1.8` pulled cocotb 2.1.0, whose Verilator makefile refuses Verilator < 5.036.
-  Pinned `cocotb>=1.8,<2` for now; cocotb 2.x support is untested.
+  Pinned `cocotb>=1.8,<2` then. (Superseded in round 3: the pin is now `>=1.8,<3`; cocotb 2.1 was run
+  with Verilator 5.054, see below. CI pins `cocotb<2` because Ubuntu's apt Verilator is 5.020.)
 - Not done: manylinux/cibuildwheel, macOS arm64 (`--whole-archive` is GNU ld; macOS needs `-force_load`),
   aarch64, Python versions other than 3.13.
 
@@ -155,6 +158,8 @@ Implementation-defined differences that needed describing (not bugs):
   suite on Linux, macOS job on demand. Its first run did not start: GitHub reported that the
   account's recent payments failed or its spending limit is too low (private repo). Not verified.
 - cocotb dependency relaxed to `>=1.8,<3`.
+- Round 4: CI installs Verilator and the RISC-V gcc before the unit tests (so the
+  comparator tests that need an ELF don't skip) and pins `cocotb<2` (apt Verilator is 5.020).
 
 ## Hooking a new core
 1. Make the core's RVFI ports reachable from the cocotb toplevel (top ports, or `signal_map` with dotted paths).

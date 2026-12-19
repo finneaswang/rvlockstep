@@ -160,10 +160,20 @@ class Spike {
       if (addr >= d->base_ && addr < d->base_ + d->size_) { d->push(addr, value); return; }
     throw std::out_of_range("address not in any MMIO replay region");
   }
+  // Device loads Spike made with no value from the DUT (counted since construction).
   uint64_t mmio_unreplayed() {
     uint64_t n = 0;
     for (auto &d : mmio_) n += d->unreplayed_;
     return n;
+  }
+  // DUT values pushed but not consumed by a Spike load.
+  uint64_t mmio_pending() {
+    uint64_t n = 0;
+    for (auto &d : mmio_) n += d->pending_.size();
+    return n;
+  }
+  void mmio_clear() {
+    for (auto &d : mmio_) d->clear();
   }
   unsigned xlen() { return proc_->get_xlen(); }
   std::string disasm(uint32_t insn) {
@@ -226,6 +236,8 @@ PYBIND11_MODULE(_spike, m) {
       .def("set_mip", &Spike::set_mip)
       .def("push_mmio_load", &Spike::push_mmio_load)
       .def("mmio_unreplayed", &Spike::mmio_unreplayed)
+      .def("mmio_pending", &Spike::mmio_pending)
+      .def("mmio_clear", &Spike::mmio_clear)
       .def("xlen", &Spike::xlen)
       .def("disasm", &Spike::disasm);
 }
