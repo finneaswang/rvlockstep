@@ -7,3 +7,4 @@ examples/*/sim_build*/
 examples/*/build/
 examples/*/results/
 results.xml
+mutation-results/

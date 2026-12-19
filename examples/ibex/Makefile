@@ -18,4 +18,5 @@ endif
 PROGRAM ?= build/basic.elf
 export PROGRAM := $(abspath $(PROGRAM))
 PLUSARGS += +hex=$(basename $(PROGRAM)).hex
+export PYTHONPATH := $(abspath ../common)$(if $(PYTHONPATH),:$(PYTHONPATH))
 include $(shell cocotb-config --makefiles)/Makefile.sim

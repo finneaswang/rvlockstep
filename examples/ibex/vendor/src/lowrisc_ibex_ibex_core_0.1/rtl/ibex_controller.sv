@@ -765,7 +765,11 @@ module ibex_controller import ibex_pkg::*; #(
           end else if (irqs_i.irq_software) begin
             exc_cause_o = ExcCauseIrqSoftwareM;
           end else begin // irqs_i.irq_timer
+`ifdef RVLS_BUG_IBEX_IRQCAUSE  // rvlockstep injected bug: timer interrupt reported as software interrupt
+            exc_cause_o = ExcCauseIrqSoftwareM;
+`else
             exc_cause_o = ExcCauseIrqTimerM;
+`endif
           end
         end
 
@@ -879,8 +883,12 @@ module ibex_controller import ibex_pkg::*; #(
                             (instr_is_compressed_i ? {16'b0, instr_compressed_i} : instr_i);
             end
             ecall_insn_prio: begin
+`ifdef RVLS_BUG_IBEX_ECALL  // rvlockstep injected bug: ecall from M-mode reports the U-mode cause
+              exc_cause_o = ExcCauseEcallUMode;
+`else
               exc_cause_o = (priv_mode_i == PRIV_LVL_M) ? ExcCauseEcallMMode :
                                                           ExcCauseEcallUMode;
+`endif
             end
             ebrk_insn_prio: begin
               if (debug_mode_q | ebreak_into_debug) begin

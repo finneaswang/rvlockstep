@@ -122,3 +122,57 @@ def test_rvfi_monitor_unpacks_two_channels_in_order():
     assert [r.order for r in rets] == [7, 8]
     assert rets[1].rd_addr == 1 and rets[1].rd_wdata == 1 and rets[1].pc_rdata == 0x80000004
     assert rets[0].channel == 1
+
+
+# --- traps, interrupts, MMIO (hand-encoded programs, no compiler needed) -------------------
+
+def _ref_with(words, mmio=None):
+    ref = SpikeRef("rv32im_zicsr", [RAM], RAM[0], mmio=mmio)
+    ref.write_mem(RAM[0], b"".join(w.to_bytes(4, "little") for w in words))
+    return ref
+
+
+def test_mmio_load_returns_value_the_dut_read():
+    lui_x6 = 0x02000337          # lui x6, 0x2000      -> x6 = 0x0200_0000
+    lw_x5 = 0x00432283           # lw  x5, 4(x6)
+    lb_x7 = 0x00730383           # lb  x7, 7(x6)
+    ref = _ref_with([lui_x6, lw_x5, lb_x7], mmio=[(0x0200_0000, 0x1000)])
+    ref.step()
+    ref.push_mmio_load(0x0200_0004, 0x8899AABB)
+    assert ref.step().xreg_writes == {5: 0x8899AABB}
+    ref.push_mmio_load(0x0200_0004, 0x8899AABB)       # DUT reported the word; byte 3 is 0x88
+    assert ref.step().xreg_writes == {7: 0xFFFFFF88}
+
+
+def test_take_interrupt_enters_handler():
+    nop = 0x00000013
+    ref = _ref_with([nop] * 8)
+    ref.set_csr(0x305, RAM[0] + 0x40)   # mtvec, direct mode
+    ref.set_csr(0x304, 0x80)            # mie.MTIE
+    ref.set_csr(0x300, 0x8)             # mstatus.MIE
+    ref.step()
+    s = ref.take_interrupt(0x80)
+    assert s.trapped and s.mcause == 0x8000_0007
+    assert ref.pc == RAM[0] + 0x40
+    assert ref.csr(0x341) == RAM[0] + 4  # mepc: the interrupted instruction
+    assert ref.csr(0x344) & 0x80 == 0    # line lowered again
+
+
+def test_masked_interrupt_is_not_taken():
+    ref = _ref_with([0x00000013] * 4)
+    ref.set_csr(0x304, 0x80)            # MTIE set but mstatus.MIE clear
+    s = ref.take_interrupt(0x80)
+    assert not s.trapped and ref.pc == RAM[0] + 4
+
+
+def test_compressed_insn_reported_as_16_bits():
+    ref = SpikeRef("rv32imc", [RAM], RAM[0])
+    ref.write_mem(RAM[0], (0x0001).to_bytes(2, "little") + (0x00000013).to_bytes(4, "little"))  # c.nop
+    assert ref.step().insn == 0x0001
+
+
+def test_csr_read_number():
+    from rvlockstep.compare import csr_read_number
+    assert csr_read_number(0xC0002573) == 0xC00     # csrr a0, cycle
+    assert csr_read_number(0x30529073) is None      # csrw mtvec, t0 (rd = x0)
+    assert csr_read_number(0x00000073) is None      # ecall

@@ -9,6 +9,7 @@
 #include <riscv/processor.h>
 #include <riscv/sim.h>
 
+#include <deque>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -28,10 +29,41 @@ struct StepInfo {
   std::vector<std::tuple<uint64_t, uint64_t, uint32_t>> mem_writes;  // (addr, value, size)
 };
 
+// MMIO replay device. The DUT's loads from device regions (timers, UARTs, ...) can't be
+// predicted by Spike, so the caller pushes the value the DUT read (from RVFI) before the step
+// and the device returns it. Stores are accepted and logged by Spike as usual.
+class ReplayDevice : public abstract_device_t {
+ public:
+  ReplayDevice(uint64_t base, uint64_t size) : base_(base), size_(size) {}
+  bool load(reg_t addr, size_t len, uint8_t *bytes) override {
+    uint64_t abs = base_ + addr;
+    if (!pending_.empty()) {
+      auto [daddr, value] = pending_.front();
+      pending_.pop_front();
+      for (size_t i = 0; i < len; i++) {
+        int64_t k = int64_t(abs + i) - int64_t(daddr);
+        bytes[i] = (k >= 0 && k < 8) ? uint8_t(value >> (8 * k)) : 0;
+      }
+    } else {
+      for (size_t i = 0; i < len; i++) bytes[i] = 0;
+      unreplayed_++;
+    }
+    return true;
+  }
+  bool store(reg_t, size_t, const uint8_t *) override { return true; }
+  reg_t size() override { return size_; }
+  void push(uint64_t addr, uint64_t value) { pending_.emplace_back(addr, value); }
+  void clear() { pending_.clear(); }
+  uint64_t base_, size_;
+  std::deque<std::pair<uint64_t, uint64_t>> pending_;
+  uint64_t unreplayed_ = 0;
+};
+
 class Spike {
  public:
   Spike(const std::string &isa, const std::string &priv,
-        const std::vector<std::pair<uint64_t, uint64_t>> &mem_regions, uint64_t start_pc)
+        const std::vector<std::pair<uint64_t, uint64_t>> &mem_regions, uint64_t start_pc,
+        const std::vector<std::pair<uint64_t, uint64_t>> &mmio_regions)
       : isa_(isa), priv_(priv) {
     cfg_ = std::make_unique<cfg_t>();
     cfg_->isa = isa_.c_str();
@@ -55,6 +87,11 @@ class Spike {
                                    /*dtb_enabled=*/false, /*dtb_file=*/nullptr,
                                    /*socket_enabled=*/false, /*cmd_file=*/nullptr,
                                    std::optional<unsigned long long>{});
+    for (auto &r : mmio_regions) {
+      auto dev = std::make_shared<ReplayDevice>(r.first, r.second);
+      sim_->add_device(r.first, dev);
+      mmio_.push_back(dev);
+    }
     proc_ = sim_->get_core(0);
     proc_->enable_log_commits();
     proc_->get_state()->pc = start_pc;
@@ -84,7 +121,7 @@ class Spike {
     proc_->step(1);
     r.next_pc = s->pc & mask();
     r.trapped = proc_->get_csr(CSR_MINSTRET) == instret;
-    if (r.trapped) r.mcause = proc_->get_csr(CSR_MCAUSE);
+    if (r.trapped) r.mcause = proc_->get_csr(CSR_MCAUSE) & mask();
     for (auto &kv : s->log_reg_write) {
       uint64_t key = kv.first;
       uint32_t idx = key >> 4, type = key & 0xf;
@@ -111,7 +148,23 @@ class Spike {
     for (unsigned i = 0; i < 32; i++) v[i] = proc_->get_state()->XPR[i] & mask();
     return v;
   }
-  uint64_t get_csr(int which) { return proc_->get_csr(which); }
+  uint64_t get_csr(int which) { return proc_->get_csr(which) & mask(); }
+  void set_csr(int which, uint64_t value) { proc_->put_csr(which, value); }
+  // Backdoor write of mip bits (external interrupt lines), as a device would drive them.
+  void set_mip(uint64_t mask, uint64_t value) {
+    proc_->get_state()->mip->backdoor_write_with_mask(mask, value);
+  }
+  // Queue the value the DUT read from MMIO at `addr`; the next Spike load there returns it.
+  void push_mmio_load(uint64_t addr, uint64_t value) {
+    for (auto &d : mmio_)
+      if (addr >= d->base_ && addr < d->base_ + d->size_) { d->push(addr, value); return; }
+    throw std::out_of_range("address not in any MMIO replay region");
+  }
+  uint64_t mmio_unreplayed() {
+    uint64_t n = 0;
+    for (auto &d : mmio_) n += d->unreplayed_;
+    return n;
+  }
   unsigned xlen() { return proc_->get_xlen(); }
   std::string disasm(uint32_t insn) {
     return proc_->get_disassembler()->disassemble(insn_t(insn));
@@ -139,6 +192,7 @@ class Spike {
   std::unique_ptr<sim_t> sim_;
   processor_t *proc_;
   std::vector<Region> mems_;
+  std::vector<std::shared_ptr<ReplayDevice>> mmio_;
 };
 
 PYBIND11_MODULE(_spike, m) {
@@ -155,8 +209,10 @@ PYBIND11_MODULE(_spike, m) {
       .def_readonly("mem_writes", &StepInfo::mem_writes);
   py::class_<Spike>(m, "Spike")
       .def(py::init<const std::string &, const std::string &,
-                    const std::vector<std::pair<uint64_t, uint64_t>> &, uint64_t>(),
-           py::arg("isa"), py::arg("priv"), py::arg("mem_regions"), py::arg("start_pc"))
+                    const std::vector<std::pair<uint64_t, uint64_t>> &, uint64_t,
+                    const std::vector<std::pair<uint64_t, uint64_t>> &>(),
+           py::arg("isa"), py::arg("priv"), py::arg("mem_regions"), py::arg("start_pc"),
+           py::arg("mmio_regions") = std::vector<std::pair<uint64_t, uint64_t>>{})
       .def("write_mem", &Spike::write_mem)
       .def("read_mem", &Spike::read_mem)
       .def("step", &Spike::step)
@@ -166,6 +222,10 @@ PYBIND11_MODULE(_spike, m) {
       .def("set_xreg", &Spike::set_xreg)
       .def("get_xregs", &Spike::get_xregs)
       .def("get_csr", &Spike::get_csr)
+      .def("set_csr", &Spike::set_csr)
+      .def("set_mip", &Spike::set_mip)
+      .def("push_mmio_load", &Spike::push_mmio_load)
+      .def("mmio_unreplayed", &Spike::mmio_unreplayed)
       .def("xlen", &Spike::xlen)
       .def("disasm", &Spike::disasm);
 }

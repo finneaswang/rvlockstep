@@ -28,18 +28,47 @@ class SpikeRef:
     >>> step = ref.step()
     """
 
-    def __init__(self, isa: str, mem: list[tuple[int, int]], start_pc: int, priv: str = "m"):
+    def __init__(self, isa: str, mem: list[tuple[int, int]], start_pc: int, priv: str = "m",
+                 mmio: list[tuple[int, int]] | None = None):
+        """``mmio``: (base, size) device regions. Loads there return what the DUT read (see
+        :meth:`push_mmio_load`); stores are accepted. Use it for timers, UARTs, tohost."""
         self.isa = isa
         self.mem = mem
-        self._s = Spike(isa, priv, mem, start_pc)
+        self.mmio = list(mmio or [])
+        self.symbols: dict[str, int] = {}
+        self._s = Spike(isa, priv, mem, start_pc, self.mmio)
 
     @classmethod
     def from_elf(cls, path, isa: str, mem: list[tuple[int, int]], priv: str = "m",
-                 start_pc: int | None = None) -> "SpikeRef":
+                 start_pc: int | None = None, mmio: list[tuple[int, int]] | None = None) -> "SpikeRef":
         prog = load_elf(path)
-        ref = cls(isa, mem, prog.entry if start_pc is None else start_pc, priv)
+        ref = cls(isa, mem, prog.entry if start_pc is None else start_pc, priv, mmio)
         ref.load_program(prog)
+        ref.symbols = dict(prog.symbols)
         return ref
+
+    def in_mmio(self, addr: int) -> bool:
+        return any(base <= addr < base + size for base, size in self.mmio)
+
+    def push_mmio_load(self, addr: int, value: int) -> None:
+        self._s.push_mmio_load(addr, value)
+
+    def set_csr(self, num: int, value: int) -> None:
+        """Write a CSR in Spike, e.g. to match a core's implementation-defined reset value."""
+        self._s.set_csr(num, value)
+
+    def set_mip(self, mask: int, value: int) -> None:
+        """Drive interrupt-pending bits (MSIP=bit 3, MTIP=bit 7, MEIP=bit 11) as a device would."""
+        self._s.set_mip(mask, value)
+
+    def take_interrupt(self, mip_bits: int) -> RefStep:
+        """Make Spike take the interrupt the DUT just took: raise ``mip_bits``, run one step
+        (Spike enters the handler without retiring an instruction), then lower them again."""
+        self._s.set_mip(mip_bits, mip_bits)
+        try:
+            return self.step()
+        finally:
+            self._s.set_mip(mip_bits, 0)
 
     def load_program(self, prog: Program) -> None:
         for seg in prog.segments:

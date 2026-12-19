@@ -10,7 +10,7 @@ requires-python = ">=3.9"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "third_party/riscv-isa-sim/LICENSE",
                  "third_party/riscv-isa-sim/berkeley-softfloat-3/COPYING.txt"]
-dependencies = ["cocotb>=1.8,<2"]
+dependencies = ["cocotb>=1.8,<3"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

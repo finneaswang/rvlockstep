@@ -6,6 +6,7 @@ module tb_ibex #(
 ) (
   input  logic        clk,
   input  logic        rst_n,
+  input  logic        irq_timer,   // machine timer interrupt line, driven by the test
   output logic        rvfi_valid,
   output logic [63:0] rvfi_order,
   output logic [31:0] rvfi_insn,
@@ -108,7 +109,7 @@ module tb_ibex #(
     .trvk_revbm_rdata_intg_i  ('0),
     .trvk_revbm_err_i         (1'b0),
     .irq_software_i           (1'b0),
-    .irq_timer_i              (1'b0),
+    .irq_timer_i              (irq_timer),
     .irq_external_i           (1'b0),
     .irq_fast_i               (15'b0),
     .irq_nm_i                 (1'b0),

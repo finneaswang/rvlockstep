@@ -38,6 +38,23 @@ def _h(v: int, xlen: int) -> str:
     return f"0x{v:0{xlen // 4}x}"
 
 
+# CSRs whose value Spike can't know (time, cycle counters, pending interrupts). When the DUT
+# reads one, Lockstep copies the DUT's value into Spike instead of comparing it.
+VOLATILE_CSRS = frozenset({0xC00, 0xC80, 0xC01, 0xC81, 0xB00, 0xB80, 0x344})
+
+
+# xRET: some cores (Ibex) report pc+4 in rvfi_pc_wdata instead of the return address. The return
+# target is still checked, by the next retirement's pc_rdata.
+XRET = frozenset({0x30200073, 0x10200073})
+
+
+def csr_read_number(insn: int) -> int | None:
+    """CSR number if ``insn`` is a Zicsr instruction that writes rd != x0, else None."""
+    if insn & 0x7F == 0x73 and (insn >> 12) & 0x7 not in (0, 4) and (insn >> 7) & 0x1F:
+        return insn >> 20
+    return None
+
+
 def _bytes_str(b: dict[int, int]) -> str:
     if not b:
         return "none"
@@ -80,7 +97,7 @@ class Comparator:
             elif dut_rd is not None:
                 d.append(FieldDiff("rd", f"x{dut_rd[0]} <- {_h(dut_rd[1], x)}", "no write"))
             # next pc
-            if self.check_pc_wdata and ret.pc_wdata != ref.next_pc:
+            if self.check_pc_wdata and ret.pc_wdata != ref.next_pc and ret.insn not in XRET:
                 d.append(FieldDiff("pc_wdata", _h(ret.pc_wdata, x), _h(ref.next_pc, x)))
             # memory
             dw, rw = ret.mem_write_bytes(), ref.mem_write_bytes
@@ -107,6 +124,9 @@ class Comparator:
         diffs = self.compare(ret, ref)
         if diffs:
             raise LockstepMismatch(self.report(ret, ref, diffs), diffs, ret)
+        self.accept(ret, ref)
+
+    def accept(self, ret: Retirement, ref: RefStep) -> None:
         self.history.append((ret, ref))
         self.count += 1
 

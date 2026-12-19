@@ -21,28 +21,46 @@ rvlockstep: DIVERGENCE at retirement #238 (rvfi_order=238), sim time 11920 ns
 
 Early prototype, not on PyPI. Read these before relying on it:
 
-- Linux x86_64 only so far (built and tested with Python 3.13). macOS and aarch64 are untested.
-- cocotb `>=1.8,<2` with Verilator 5.020; cocotb 2.x is untested.
-- Machine mode, RV32 only (RV32I on PicoRV32, RV32IMC on Ibex). No traps beyond "both trapped",
-  no interrupts, debug mode, MMIO devices or counter CSRs (`mcycle`, `minstret`, `time`).
-- CSR compare and NRET>1 are unit-tested only, not on real RTL.
+- Built and tested on Linux x86_64 (Python 3.12 in CI, 3.13 locally). macOS arm64 builds in CI;
+  aarch64 Linux is untested.
+- RV32 only, machine mode plus U-mode CSR state; no S-mode, virtual memory, debug mode, F/D/V.
+- Asynchronous interrupts are followed only when you tell `Lockstep` which mip bits to raise; reads
+  of devices (timers, UARTs) must be declared as MMIO regions so Spike replays the DUT's values.
+- Cores differ from Spike where the spec allows it (reset values, `mtval` on `ebreak`, WARL CSR
+  bits). Those differences show up as divergences until you describe them with `init_csrs`-style
+  writes or an `on_trap` hook; the examples show how.
+- CSR compare through `rvfi_csr_*` is unit-tested only; the examples check CSRs by reading them.
+- A checker that compares retirements cannot see timing-only bugs (e.g. a wrong branch prediction
+  that is later corrected), and it is only as good as the programs you run.
 
 ## Use it in a cocotb test
 
 ```python
 from rvlockstep import Lockstep, SpikeRef
 
-ref = SpikeRef.from_elf("prog.elf", isa="rv32i", mem=[(0x8000_0000, 0x1_0000)])
+ref = SpikeRef.from_elf("prog.elf", isa="rv32im_zicsr", mem=[(0x8000_0000, 0x1_0000)])
 # ... start clock, release reset ...
 result = await Lockstep(dut, dut.clk, ref).run()   # raises LockstepMismatch on divergence
 ```
 
-Options: `prefix="rvfi_"`, `nret=2` (multi-issue cores, riscv-formal packing), `csrs=["mstatus", "mepc"]`
-(reads `rvfi_csr_<name>_wmask/_wdata`), `signal_map={"rd_wdata": "u_core.wb_data"}` for cores whose RVFI
-signals are named differently or live deeper in the hierarchy, `history=16`, `stop_on_ebreak=True` (stops on `ebreak` and `c.ebreak`).
+`Lockstep` options:
 
-The DUT and Spike must start from the same memory image and PC. `rvlockstep.tools.hexfile` turns an ELF
-into a `$readmemh` file for the RTL memory.
+- `prefix="rvfi_"`, `signal_map={"rd_wdata": "u_core.wb_data"}`: where the RVFI signals are.
+- `nret=2`: multi-issue cores (riscv-formal packing, channel *i* in bits `[i*w +: w]`).
+- `stop_on_ebreak=True` (`ebreak` and `c.ebreak`), `stop_pc="_pass"` (an address or ELF symbol),
+  `stop_on_halt=True` (`rvfi_halt`).
+- `interrupts=1 << 7`: the mip bits Spike raises when the DUT enters a handler with `rvfi_intr`
+  that Spike didn't trap into (or a callable that returns them).
+- `volatile_csrs`: CSR reads copied from the DUT instead of compared (`cycle`, `time`, `mip`, ... by
+  default).
+- `on_trap(ret, ref, step)`: apply the core's implementation-defined trap behaviour to Spike.
+- `csrs=["mstatus", "mepc"]`: compare `rvfi_csr_<name>_wmask/_wdata` writes.
+
+`SpikeRef` options: `priv="mu"` for cores with U-mode, `mmio=[(0x0200_0000, 0x10000)]` for device
+regions (loads there return what the DUT read), `ref.set_csr(num, value)` for reset values.
+
+The DUT and Spike must start from the same memory image and PC. `python -m rvlockstep.tools.hexfile`
+turns an ELF into a `$readmemh` file (`--bytes` for byte-wide memories).
 
 ## Install
 
@@ -66,12 +84,12 @@ python -m build                    # makes dist/*.tar.gz and dist/*.whl
 `RVLOCKSTEP_JOBS=8` sets the Spike build parallelism. `SPIKE_PREFIX=/opt/spike pip install -e .` links an
 already-installed Spike instead (developer mode).
 
-cocotb is pinned to `>=1.8,<2` because the examples were run on cocotb 1.9.2 with Verilator 5.020
-(cocotb 2.x needs Verilator 5.036+ and is untested).
+cocotb 1.9 and 2.x both work. Tested: cocotb 1.9.2 with Verilator 5.020 and 5.054, cocotb 2.1.0
+with Verilator 5.054 (cocotb 2.x itself requires Verilator 5.036 or newer).
 
 ## Quickstart: run the examples
 
-Needs `verilator` (5.020 tested) and `riscv64-unknown-elf-gcc` on PATH, plus rvlockstep installed as above.
+Needs `verilator` and `riscv64-unknown-elf-gcc` on PATH, plus rvlockstep installed as above.
 
 ```sh
 cd examples/picorv32
@@ -82,25 +100,44 @@ make PROGRAM=build/rand1.elf BUG=RVLS_BUG_SLTU   # injected bug: fails with a DI
 cd ../ibex                                # lowRISC Ibex, RV32IMC, RTL vendored in vendor/
 programs/build.sh
 make PROGRAM=build/sort_imc.elf           # first build of Ibex takes ~25 s
-make PROGRAM=build/randc1.elf BUG=RVLS_BUG_IBEX_CLWSP
+make PROGRAM=build/traps.elf RVLS_STOP=_pass                       # ecall, ebreak, illegal, CSRs
+make PROGRAM=build/irq_timer.elf RVLS_STOP=_pass RVLS_IRQ_BITS=0x80 RVLS_IRQ_AT=200,537,901,1290
 ```
 
-`BUG` on PicoRV32 also accepts PicoRV32's own riscv-formal bug set, `PICORV32_TESTBUG_001` … `005`.
-Ibex bugs: `RVLS_BUG_IBEX_SRA`, `RVLS_BUG_IBEX_CLWSP`, `RVLS_BUG_IBEX_DIVZERO` (see
-`examples/ibex/vendor/PATCHES.md`). Set `RESULT_JSON=out.json` to get a one-line JSON result per run.
+| Example | Core | What it covers |
+|---|---|---|
+| `examples/picorv32` | PicoRV32, RV32I, vendored | ALU/branch/memory, traps that halt |
+| `examples/ibex` | lowRISC Ibex, RV32IMC, vendored | compressed, M, traps, CSRs, timer interrupts from an irq line |
+| `examples/rv32i-cpu` | the author's 5-stage pipeline (repository not vendored; set `RV32I_CPU_ROOT`) | single and dual issue (NRET=2), compressed, traps, CLINT timer interrupts through MMIO replay |
 
-See `docs/NOTES.md` for measured results, limitations and packaging notes.
+All example options are environment variables, listed at the top of `examples/common/rvls_example.py`.
+`RESULT_JSON=out.json` writes a one-line JSON result per run.
+
+### Mutation suite
+
+`python examples/mutation_suite.py picorv32 ibex` runs every program on the clean cores, then each
+named mutant (bugs behind `ifdef`s, listed in `examples/ibex/vendor/PATCHES.md` and the PicoRV32
+riscv-formal bug set) until one program diverges. It exits non-zero if a clean run fails or any
+mutant survives, and CI runs it on every push. With `RV32I_CPU_ROOT` set, `rv32i-cpu` runs that
+core's own injected-bug set.
 
 ## Status
 
-Prototype. Tested on two cores, both NRET=1, machine mode, no interrupts: PicoRV32 (RV32I) and lowRISC Ibex
-(RV32IMC). Verilator 5.020, cocotb 1.9.2, upstream Spike `1d1fdefd` (2026-12-04), Python 3.13,
-x86_64 Linux. macOS and aarch64 builds are untested.
+Prototype. See `docs/NOTES.md` for measured results and `REVIEW_NOTES.md` for what is measured and
+what is not.
 
 Third-party code: `third_party/riscv-isa-sim` is Spike (BSD-3-Clause, see `third_party/VENDORED.md`);
 `examples/picorv32/rtl/picorv32.v` is PicoRV32 (ISC, commit in `rtl/PICORV32_COMMIT`) with one added
 `RVLS_BUG_SLTU` ifdef; `examples/ibex/vendor/` is lowRISC Ibex (Apache-2.0, commit in `IBEX_COMMIT`) with
-three added `RVLS_BUG_*` ifdefs.
+five added `RVLS_BUG_*` ifdefs.
+
+## How this was built
+
+rvlockstep was written with AI coding agents, under the author's design and review: the author
+chose the problem and the scope, decided what counts as done, and reviewed the results; the agents
+wrote most of the code and ran the measurements reported in `docs/NOTES.md`. Every claim in the docs
+comes from a run that can be reproduced with the commands given. Contributions, AI-assisted or
+not, are welcome with test evidence; see `CONTRIBUTING.md`.
 
 ## License
 

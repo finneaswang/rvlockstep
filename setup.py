@@ -6,6 +6,7 @@ Set SPIKE_PREFIX=/path/to/installed/spike to link an existing install instead (f
 """
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 from pybind11.setup_helpers import Pybind11Extension
@@ -30,9 +31,13 @@ class build_ext(_build_ext):
             self._build_spike(bdir)
             ext.include_dirs += [str(SPIKE_SRC), str(SPIKE_SRC / "softfloat"), str(bdir)]
             libs = [str(bdir / f"lib{n}.a") for n in STATIC_LIBS]
-            # whole-archive: Spike registers devices/extensions from static initializers
-            ext.extra_link_args += ["-Wl,--whole-archive", *libs, "-Wl,--no-whole-archive",
-                                    "-ldl", "-lpthread", "-s"]  # -s: drop debug info (311 MB -> few MB)
+            # Link every object: Spike registers devices/extensions from static initializers.
+            if sys.platform == "darwin":
+                ext.extra_link_args += [f"-Wl,-force_load,{lib}" for lib in libs]
+                ext.extra_link_args += ["-Wl,-x"]  # drop local symbols
+            else:
+                ext.extra_link_args += ["-Wl,--whole-archive", *libs, "-Wl,--no-whole-archive",
+                                        "-ldl", "-lpthread", "-s"]  # -s: drop debug info (311 MB -> 14 MB)
         super().build_extension(ext)
 
     def _build_spike(self, bdir: Path):
