@@ -62,6 +62,13 @@ SUITE = {
 }
 
 
+# Mutants a retirement-level checker cannot see: they change timing, not architectural results.
+NOT_VISIBLE = {
+    "rv32i-cpu bug 9": "branch target buffer stores a wrong target; mispredictions are corrected, "
+                       "so every retired instruction is still right (timing-only)",
+}
+
+
 def rv32i_cpu_suite():
     """The rv32i-cpu repo's own injected bugs, each built with the configuration it needs."""
     root = Path(os.environ["RV32I_CPU_ROOT"]).expanduser().resolve()
@@ -143,20 +150,26 @@ def main() -> int:
                 if r["status"] == "error":
                     killed = None
                     print(f"{core:10} {name:24} {p.name:10} ERROR {r['detail']}", flush=True)
-            rows.append({"core": core, "mutant": name, "killed": bool(killed),
+            expected = NOT_VISIBLE.get(name)
+            rows.append({"core": core, "mutant": name, "killed": bool(killed), "not_visible": expected,
                          "program": killed[0] if killed else None,
                          "retirement": killed[1] if killed else None,
                          "report": killed[2] if killed else None})
-            print(f"{core:10} {name:24} " + (f"KILLED by {killed[0]} at #{killed[1]}" if killed else "SURVIVED"),
-                  flush=True)
-            ok &= bool(killed)
+            print(f"{core:10} {name:24} " + (f"KILLED by {killed[0]} at #{killed[1]}" if killed else
+                  "SURVIVED" + (f" (expected: {expected})" if expected else "")), flush=True)
+            ok &= bool(killed) or bool(expected)
     killed = sum(r["killed"] for r in rows)
-    print(f"\nkill rate: {killed}/{len(rows)}" + (f" ({100 * killed / len(rows):.0f}%)" if rows else ""))
+    visible = [r for r in rows if not r["not_visible"]]
+    vkilled = sum(r["killed"] for r in visible)
+    print(f"\nkill rate: {killed}/{len(rows)}" + (f"; architecturally visible mutants: {vkilled}/{len(visible)}"
+                                                if len(visible) != len(rows) else ""))
     (args.out / "mutation-results.json").write_text(json.dumps(rows, indent=1))
     md = ["| core | mutant | result | first program to catch it | at retirement |", "|---|---|---|---|---|"]
-    md += [f"| {r['core']} | {r['mutant']} | {'killed' if r['killed'] else '**survived**'} | "
+    md += [f"| {r['core']} | {r['mutant']} | "
+           f"{'killed' if r['killed'] else 'survived (not visible: ' + r['not_visible'] + ')' if r['not_visible'] else '**survived**'} | "
            f"{r['program'] or ''} | {r['retirement'] if r['retirement'] is not None else ''} |" for r in rows]
-    md.append(f"\nKill rate: {killed}/{len(rows)}")
+    md.append(f"\nKill rate: {killed}/{len(rows)}" + (f"; architecturally visible: {vkilled}/{len(visible)}"
+                                                    if len(visible) != len(rows) else ""))
     (args.out / "mutation-results.md").write_text("\n".join(md) + "\n")
     return 0 if ok else 1
 

@@ -21,8 +21,8 @@ rvlockstep: DIVERGENCE at retirement #238 (rvfi_order=238), sim time 11920 ns
 
 Early prototype, not on PyPI. Read these before relying on it:
 
-- Built and tested on Linux x86_64 (Python 3.12 in CI, 3.13 locally). macOS arm64 builds in CI;
-  aarch64 Linux is untested.
+- Built and tested on Linux x86_64 with Python 3.13. macOS arm64 and aarch64 Linux have not been
+  built yet; the CI workflow has not run yet.
 - RV32 only, machine mode plus U-mode CSR state; no S-mode, virtual memory, debug mode, F/D/V.
 - Asynchronous interrupts are followed only when you tell `Lockstep` which mip bits to raise; reads
   of devices (timers, UARTs) must be declared as MMIO regions so Spike replays the DUT's values.
@@ -64,7 +64,7 @@ turns an ELF into a `$readmemh` file (`--bytes` for byte-wide memories).
 
 ## Install
 
-Linux x86_64, Python 3.9+. The package vendors upstream Spike (`third_party/riscv-isa-sim`) and links it
+Linux x86_64 (macOS arm64 has build flags but has not been compiled yet), Python 3.9+. The package vendors upstream Spike (`third_party/riscv-isa-sim`) and links it
 statically into the extension, so there is no separate Spike install and no `dtc` needed at run time.
 
 From a built wheel (0.2 s, the wheel is 3.4 MB):
