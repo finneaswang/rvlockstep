@@ -95,9 +95,13 @@ See `docs/NOTES.md` for measured results, limitations and packaging notes.
 
 Prototype. Tested on two cores, both NRET=1, machine mode, no interrupts: PicoRV32 (RV32I) and lowRISC Ibex
 (RV32IMC). Verilator 5.020, cocotb 1.9.2, upstream Spike `1d1fdefd` (2026-12-04), Python 3.13,
-x86_64 Linux. macOS and aarch64 builds are untested. License not chosen yet.
+x86_64 Linux. macOS and aarch64 builds are untested.
 
 Third-party code: `third_party/riscv-isa-sim` is Spike (BSD-3-Clause, see `third_party/VENDORED.md`);
 `examples/picorv32/rtl/picorv32.v` is PicoRV32 (ISC, commit in `rtl/PICORV32_COMMIT`) with one added
 `RVLS_BUG_SLTU` ifdef; `examples/ibex/vendor/` is lowRISC Ibex (Apache-2.0, commit in `IBEX_COMMIT`) with
 three added `RVLS_BUG_*` ifdefs.
+
+## License
+
+Apache License 2.0, see `LICENSE`. Third-party code keeps its own license; see `NOTICE`.
