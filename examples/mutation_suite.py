@@ -140,6 +140,7 @@ def main() -> int:
     ap.add_argument("cores", nargs="+", choices=[*SUITE, "rv32i-cpu"])
     ap.add_argument("--out", type=Path, default=Path("mutation-results"))
     args = ap.parse_args()
+    args.out = args.out.resolve()  # make -C changes directory, so RESULT_JSON must be absolute
     args.out.mkdir(parents=True, exist_ok=True)
     rows, clean_runs, ok = [], [], True
     tmp = tempfile.TemporaryDirectory(prefix="rvls-mutants-")
