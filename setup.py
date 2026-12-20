@@ -5,6 +5,7 @@ so `pip install .` (or the sdist) needs only a C++ compiler and make.
 Set SPIKE_PREFIX=/path/to/installed/spike to link an existing install instead (faster for development).
 """
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -45,8 +46,13 @@ class build_ext(_build_ext):
             return
         bdir.mkdir(parents=True, exist_ok=True)
         if not (bdir / "Makefile").exists():
+            env = dict(os.environ)
+            # Spike's configure insists on finding dtc, but the binding never runs it (dtb_enabled
+            # is false). Hand configure a stand-in path so the build doesn't need dtc installed.
+            if "DTC" not in env and shutil.which("dtc") is None:
+                env["DTC"] = shutil.which("false") or "/usr/bin/false"
             subprocess.check_call([str(SPIKE_SRC / "configure"), "--without-boost",
-                                   "--without-boost-asio", "--without-boost-regex"], cwd=bdir)
+                                   "--without-boost-asio", "--without-boost-regex"], cwd=bdir, env=env)
         jobs = os.environ.get("RVLOCKSTEP_JOBS", str(os.cpu_count() or 2))
         subprocess.check_call(["make", f"-j{jobs}", *[f"lib{n}.a" for n in STATIC_LIBS]], cwd=bdir)
 
